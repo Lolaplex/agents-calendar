@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import json
 
-from mcp.server.fastmcp import FastMCP
+try:
+    # Zero-dep stdlib shim (wave-24): preferred when agents-workspace>=0.3 is present.
+    from agents_workspace.mcpserve import MCPServer as FastMCP
+except ImportError:  # pragma: no cover - legacy fallback
+    from mcp.server.fastmcp import FastMCP
 
 from .client import CaldavClient, CaldavError, PreconditionFailed
 from .config import ConfigError, load_settings
