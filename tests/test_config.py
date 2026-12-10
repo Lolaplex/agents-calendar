@@ -19,6 +19,13 @@ from agents_calendar.config import ConfigError, Settings, load_settings, save_se
 _KEYS = ("CALDAV_URL", "CALDAV_USERNAME", "CALDAV_PASSWORD", "CALDAV_CALENDAR")
 
 
+def _ensure_workspace_json(ws: Path) -> None:
+    """Bare workspace dirs are not resolvable; write minimal workspace.json."""
+    ws_json = ws / "workspace.json"
+    if not ws_json.is_file():
+        ws_json.write_text(json.dumps({"id": ws.name}), encoding="utf-8")
+
+
 class ConfigTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -41,6 +48,7 @@ class ConfigTests(unittest.TestCase):
     def _write_json(self, **fields: str) -> Path:
         ws = Path(self._tmp.name) / "workspaces" / "default"
         ws.mkdir(parents=True, exist_ok=True)
+        _ensure_workspace_json(ws)
         path = ws / "calendar.json"
         path.write_text(json.dumps(fields), encoding="utf-8")
         return path
@@ -73,6 +81,7 @@ class ConfigTests(unittest.TestCase):
         agents.mkdir(parents=True)
         ws = agents / "workspaces" / "default"
         ws.mkdir(parents=True)
+        _ensure_workspace_json(ws)
         (ws / "calendar.json").write_text(
             json.dumps({"url": "https://home.example/", "username": "home-user", "password": "home-secret"}),
             encoding="utf-8",
@@ -118,6 +127,7 @@ class ConfigTests(unittest.TestCase):
     def test_dotenv_when_json_missing(self) -> None:
         env_path = Path(self._tmp.name) / "workspaces" / "default" / ".env"
         env_path.parent.mkdir(parents=True, exist_ok=True)
+        _ensure_workspace_json(env_path.parent)
         env_path.write_text(
             "CALDAV_URL=https://dotenv.example/\n"
             "CALDAV_USERNAME=dot-user\n"
@@ -132,6 +142,7 @@ class ConfigTests(unittest.TestCase):
     def test_invalid_json_does_not_print_password(self) -> None:
         path = Path(self._tmp.name) / "workspaces" / "default" / "calendar.json"
         path.parent.mkdir(parents=True, exist_ok=True)
+        _ensure_workspace_json(path.parent)
         path.write_text("{ not json, password=leaked-secret }", encoding="utf-8")
         with self.assertRaises(ConfigError) as ctx:
             load_settings()
