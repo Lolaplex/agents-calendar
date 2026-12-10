@@ -238,6 +238,40 @@ def _load_secrets_file(path: Path) -> dict[str, str]:
     return _map_json(section)
 
 
+def _user_calendar_path(ws) -> "Path | None":
+    """``<host>/users/<uid>/calendar.json`` for a solo workspace, or None.
+
+    Zero-exception privacy gate: shared workspaces never read the user
+    plane — a shared team calendar belongs in ``<ws>/calendar.json``.
+    """
+    if ws is None:
+        return None
+    try:
+        if callable(getattr(ws, "is_shared", None)) and ws.is_shared():
+            return None
+    except Exception:
+        return None
+    raw_dir = os.environ.get("AGENTS_USER_DIR", "").strip()
+    if raw_dir:
+        return Path(raw_dir).expanduser() / "calendar.json"
+    host = getattr(ws, "host", None)
+    if host is None or not callable(getattr(host, "owner_user_id", None)):
+        return None
+    try:
+        raw_user = os.environ.get("AGENTS_USER", "").strip()
+        if raw_user and callable(getattr(host, "resolve_user", None)):
+            try:
+                return host.resolve_user(raw_user, create=False).calendar
+            except Exception:
+                return None
+        uid = host.owner_user_id(create=False)
+        if uid and host.user_exists(uid):
+            return host.user(uid).calendar
+    except Exception:
+        return None
+    return None
+
+
 def _load_file() -> dict[str, str]:
     if Workspace is not None:
         ws = Workspace.from_env()
@@ -278,6 +312,15 @@ def _load_file() -> dict[str, str]:
         except OSError as exc:
             raise ConfigError(f"unreadable {json_path}") from exc
         merge(_map_json(raw))
+    user_cal = _user_calendar_path(ws)
+    if user_cal is not None and user_cal.is_file():
+        try:
+            raw_user_cal = json.loads(user_cal.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ConfigError(f"invalid {user_cal}") from exc
+        except OSError as exc:
+            raise ConfigError(f"unreadable {user_cal}") from exc
+        merge(_map_json(raw_user_cal))
     if host_secrets.is_file() and host_secrets != ws_secrets:
         merge(_load_secrets_file(host_secrets))
     if "password" not in out and resolve_secret is not None:
@@ -304,10 +347,30 @@ def _load_file() -> dict[str, str]:
 
 
 def save_settings(settings: Settings, *, scope: str = "workspace") -> Path:
-    """Persist non-secret settings to ``calendar.json`` and password to Host Secret Vault."""
-    if scope not in ("workspace", "host"):
+    """Persist non-secret settings to ``calendar.json`` and password to Host Secret Vault.
+
+    ``scope="user"`` writes the user plane ``<host>/users/<uid>/calendar.json``
+    (personal calendar) and refuses shared workspaces — a shared turn can
+    never mutate the owner's private user plane.
+    """
+    if scope not in ("workspace", "host", "user"):
         raise ValueError(f"invalid secret scope: {scope!r}")
-    path = creds_path()
+    if scope == "user":
+        if Workspace is None or Host is None:
+            raise RuntimeError("Workspace resolver unavailable")
+        ws = Workspace.from_env()
+        if callable(getattr(ws, "is_shared", None)) and ws.is_shared():
+            raise PermissionError(
+                "cannot write user calendar settings from a shared workspace"
+            )
+        raw_user = os.environ.get("AGENTS_USER", "").strip()
+        if raw_user:
+            user = Host.from_env().resolve_user(raw_user, create=True)
+        else:
+            user = Host.from_env().ensure_owner_user()
+        path = user.calendar
+    else:
+        path = creds_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, str] = {}
     if settings.url.strip():
@@ -338,6 +401,8 @@ def save_settings(settings: Settings, *, scope: str = "workspace") -> Path:
                     raise RuntimeError("Workspace resolver unavailable")
                 write_secret("CALDAV_PASSWORD", clean_pw, ws=Workspace.from_env(), scope="workspace")
             else:
+                # host scope and user scope both vault at host level: the
+                # user plane never carries raw secrets.
                 write_secret("CALDAV_PASSWORD", clean_pw, scope="host")
         else:
             import warnings
