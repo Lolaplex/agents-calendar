@@ -30,7 +30,7 @@ class ConfigTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self._old_agents = os.environ.get("AGENTS_HOST_DIR")
-        os.environ["AGENTS_HOST_DIR"] = self._tmp.name
+        os.environ["AGENTS_HOST_DIR"] = os.path.realpath(self._tmp.name)
         self._old = {k: os.environ.pop(k, None) for k in _KEYS}
 
     def tearDown(self) -> None:
@@ -46,7 +46,7 @@ class ConfigTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def _write_json(self, **fields: str) -> Path:
-        ws = Path(self._tmp.name) / "workspaces" / "default"
+        ws = Path(os.path.realpath(self._tmp.name)) / "workspaces" / "default"
         ws.mkdir(parents=True, exist_ok=True)
         _ensure_workspace_json(ws)
         path = ws / "calendar.json"

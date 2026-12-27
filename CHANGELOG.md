@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--help-json` commands now carry `side_effects` and JSON `parameters` (required fields emit as the CLI's positional fallbacks), so agents-harness Cordis discovery classifies and maps calls live — `calendars`/`list`/`get` are read-only, the rest mutating.
 
 ### Changed
+- `save_settings` without a scope saves a personal calendar with the user instead of with the workspace. A shared workspace, or one that already has a `calendar.json`, keeps its own.
 - Config tests write `<ws>/calendar.json`, `<ws>/.env`, and `<ws>/secrets.json` under `workspaces/default/`; suite removed `AGENTS_HOME`, isolation runs through `AGENTS_HOST_DIR`.
 
 ### Changed
