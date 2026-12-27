@@ -346,13 +346,26 @@ def _load_file() -> dict[str, str]:
     return out
 
 
-def save_settings(settings: Settings, *, scope: str = "workspace") -> Path:
+def _default_scope() -> str:
+    """A calendar is personal unless the workspace already has its own."""
+    if Workspace is None or Host is None:
+        return "workspace"
+    ws = Workspace.from_env()
+    shared = callable(getattr(ws, "is_shared", None)) and ws.is_shared()
+    return "workspace" if shared or creds_path().is_file() else "user"
+
+
+def save_settings(settings: Settings, *, scope: str = "") -> Path:
     """Persist non-secret settings to ``calendar.json`` and password to Host Secret Vault.
+
+    Without ``scope`` the settings go to the user, or to the workspace when it
+    is shared or has a ``calendar.json`` of its own.
 
     ``scope="user"`` writes the user plane ``<host>/users/<uid>/calendar.json``
     (personal calendar) and refuses shared workspaces — a shared turn can
     never mutate the owner's private user plane.
     """
+    scope = scope or _default_scope()
     if scope not in ("workspace", "host", "user"):
         raise ValueError(f"invalid secret scope: {scope!r}")
     if scope == "user":

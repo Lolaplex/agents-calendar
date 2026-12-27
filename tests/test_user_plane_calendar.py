@@ -37,7 +37,7 @@ class UserPlaneCalendarCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.host_dir = self.root / ".agents"
         self.host_dir.mkdir(parents=True)
         from agents_workspace import Host
@@ -108,6 +108,25 @@ class TestSoloUserCalendar(UserPlaneCalendarCase):
         )
         self.assertEqual(pw, "secret-pw")
         self.assertFalse((self.host.users_dir / uid / "secrets.json").exists())
+
+
+    def test_save_settings_defaults_to_the_user(self):
+        user = self.make_user()
+        ws = self.make_ws()
+        out = save_settings(Settings(url="https://cal.example.com/mine"))
+        self.assertEqual(out, user.calendar)
+        self.assertEqual(_load_file().get("url"), "https://cal.example.com/mine")
+
+        _write_json(ws.dir / "calendar.json", {"url": "https://cal.example.com/team"})
+        out = save_settings(Settings(url="https://cal.example.com/team2"))
+        self.assertEqual(out, ws.dir / "calendar.json")
+
+    def test_save_settings_default_stays_in_a_shared_workspace(self):
+        user = self.make_user()
+        ws = self.make_ws(shared=True)
+        out = save_settings(Settings(url="https://cal.example.com/team"))
+        self.assertEqual(out, ws.dir / "calendar.json")
+        self.assertFalse(user.calendar.exists())
 
 
 class TestSharedWorkspaceGate(UserPlaneCalendarCase):
