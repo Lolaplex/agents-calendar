@@ -35,8 +35,14 @@ Repository = "https://github.com/Lolaplex/agents-calendar"
 [project.scripts]
 agents-calendar = "agents_calendar.__main__:main"
 
+[project.entry-points."klanker.plugins"]
+calendar = "agents_calendar.klanker_plugin"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+agents_calendar = ["klanker_plugin/plugin.json", "klanker_plugin/dist/*"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0.0,<2"]

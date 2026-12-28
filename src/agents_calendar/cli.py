@@ -137,7 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("calendars", help="List calendar collections")
-    sub.add_parser("serve", help="Start FastMCP stdio server")
+    serve = sub.add_parser("serve", help="Start FastMCP stdio server")
+    serve.add_argument("--window", action="store_true", help="Add the tools a person's window needs to connect a calendar")
     sub.add_parser("init", help="Merge agents-calendar into host MCP configs")
     sync_p = sub.add_parser("sync", help="Merge agents-calendar into host MCP configs")
     sync_p.add_argument("--init", action="store_true", help="Perform initial host IDE registration")
@@ -230,8 +231,10 @@ def main(argv: list[str] | None = None) -> int:
         cmd_argv = ["--init"] if (args.command == "init" or getattr(args, "init", False)) else []
         return sync_main(cmd_argv)
     if args.command == "serve":
-        from .mcp_server import mcp
+        from .mcp_server import add_window_tools, mcp
 
+        if args.window:
+            add_window_tools()
         mcp.run()
         return 0
     try:

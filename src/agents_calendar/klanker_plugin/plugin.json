@@ -1,0 +1,19 @@
+{
+  "schema": "plugin/v1",
+  "id": "calendar",
+  "name": "Calendar",
+  "version": "1.0.0",
+  "trust_tier": "L2",
+  "render": "iframe-mcp",
+  "entry": "./dist/index.html",
+  "server": {"command": "agents-calendar", "args": ["serve", "--window"]},
+  "agent_tools": false,
+  "provides": [
+    {"id": "calendar.window.connected", "tool": "calendar_connected"},
+    {"id": "calendar.window.connect", "tool": "calendar_connect"},
+    {"id": "calendar.window.list", "tool": "calendar_list"},
+    {"id": "calendar.window.add", "tool": "calendar_add"},
+    {"id": "calendar.window.delete", "tool": "calendar_delete"}
+  ],
+  "contributions": {"tabs": [{"id": "calendar", "title": "Calendar", "icon": "calendar"}]}
+}

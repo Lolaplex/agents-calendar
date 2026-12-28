@@ -261,6 +261,7 @@ class CaldavClient:
         origin = self._origin()
         queue = [self.base, f"{origin}/.well-known/caldav"]
         seen: set[str] = set()
+        refused = False
         while queue:
             url = queue.pop(0)
             key = url.rstrip("/")
@@ -268,6 +269,7 @@ class CaldavClient:
                 continue
             seen.add(key)
             status, payload = self._propfind(url, "0", body)
+            refused = refused or status in (401, 403)
             if status >= 400:
                 continue
             home = self._href_under_root(payload, CALDAV, "calendar-home-set", url)
@@ -277,6 +279,8 @@ class CaldavClient:
             principal = self._href_under_root(payload, DAV, "current-user-principal", url)
             if principal:
                 queue.insert(0, principal.rstrip("/") + "/")
+        if refused:
+            raise CaldavError("login refused, check the user name and password")
         raise CaldavError("CalDAV calendar-home-set not found")
 
     def _list_body(self) -> bytes:
