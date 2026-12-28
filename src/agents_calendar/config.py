@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     from agents_workspace import (
@@ -54,6 +55,10 @@ def normalize_calendar_url(url: str) -> str:
     if raw.lower().startswith("webcal://"):
         return "https://" + raw[9:]
     return raw
+
+
+def is_local_url(url: str) -> bool:
+    return urlsplit(url).scheme == "http" and urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
 
 
 def _fallback_host_dir() -> Path:

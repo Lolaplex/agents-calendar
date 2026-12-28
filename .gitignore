@@ -8,3 +8,4 @@ dist/
 .env
 calendar.json
 .pytest_cache/
+!src/agents_calendar/klanker_plugin/dist/

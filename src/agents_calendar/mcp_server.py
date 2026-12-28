@@ -10,7 +10,7 @@ except ImportError:  # pragma: no cover - legacy fallback
     from mcp.server.fastmcp import FastMCP
 
 from .client import CaldavClient, CaldavError, PreconditionFailed
-from .config import ConfigError, load_settings
+from .config import ConfigError, Settings, is_local_url, load_settings, normalize_calendar_url, save_settings
 from .ics import IcsError
 
 mcp = FastMCP("agents-calendar")
@@ -179,3 +179,35 @@ def calendar_delete(href: str, etag: str) -> str:
         return _ok(_client().delete_event(href, etag))
     except (ConfigError, CaldavError, PreconditionFailed, IcsError, ValueError) as exc:
         return _err(exc)
+
+
+def add_window_tools() -> None:
+    """Tools only a person's window gets (``serve --window``).
+
+    They take a password, which has no place in the tool list of an agent."""
+
+    @mcp.tool()
+    def calendar_connected() -> str:
+        """Whether a calendar is connected."""
+        try:
+            load_settings()
+        except ConfigError:
+            return _ok({"connected": False})
+        return _ok({"connected": True})
+
+    @mcp.tool()
+    def calendar_connect(url: str, username: str = "", password: str = "") -> str:
+        """Try a calendar and keep it when it answers."""
+        settings = Settings(url=normalize_calendar_url(url), username=username.strip(), password=password.strip())
+        if not settings.url.startswith("https://") and not is_local_url(settings.url):
+            return _err(ConfigError("the address must start with https://"))
+        try:
+            client = CaldavClient(settings)
+            if client.is_feed:
+                client.list_events("2000-01-01", "2000-01-02")
+            else:
+                client.calendars()
+            save_settings(settings)
+        except (ConfigError, CaldavError, IcsError, ValueError, OSError, RuntimeError) as exc:
+            return _err(exc)
+        return _ok({"connected": True})

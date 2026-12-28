@@ -37,6 +37,12 @@ The password is never printed, logged, or returned by a tool.
 
 ---
 
+## Window in klanker
+
+[klanker](https://github.com/Lolaplex/klanker) lists this package on its plugin page. Added there, it shows the week, takes new events, deletes them and connects a calendar. The window talks to `agents-calendar serve --window`. The two tools for connecting exist only there, so no agent is offered a password field.
+
+---
+
 ## Credentials
 
 Highest priority first:
