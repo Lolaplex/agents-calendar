@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 
-from . import ics
+from . import ics, recur
 from .config import Settings, is_ics_feed_url, normalize_calendar_url
 from .tz import iana_from_calendar_timezone, try_zone, zone_key
 
@@ -348,14 +348,15 @@ class CaldavClient:
         ).encode("utf-8")
 
     def _events_from(
-        self, payload: bytes, calendar_name: str = "", tz: str | None = None
+        self, payload: bytes, span: tuple[str, str], calendar_name: str = "", tz: str | None = None
     ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
+        start, end = (ics.parse_iso(value, default_tz=tz) for value in span)
         for href, etag, node in self._responses(payload):
             data = _child_text(node, CALDAV, "calendar-data")
             if not data:
                 continue
-            for parsed in ics.parse_vevents(data, tz=tz):
+            for parsed in recur.occurrences(data, start, end, tz):
                 parsed["href"] = href
                 parsed["etag"] = etag
                 if calendar_name:
@@ -364,7 +365,7 @@ class CaldavClient:
         return events
 
     def _report(
-        self, url: str, body: bytes, calendar_name: str = "", tz: str | None = None
+        self, url: str, body: bytes, span: tuple[str, str], calendar_name: str = "", tz: str | None = None
     ) -> tuple[int, list[dict[str, Any]]]:
         status, _hdrs, payload = self._call(
             "REPORT",
@@ -374,7 +375,7 @@ class CaldavClient:
         )
         if status >= 400:
             return status, []
-        return status, self._events_from(payload, calendar_name=calendar_name, tz=tz)
+        return status, self._events_from(payload, span, calendar_name=calendar_name, tz=tz)
 
     def _list_from_feed(
         self,
@@ -392,7 +393,7 @@ class CaldavClient:
         end_dt = ics.parse_iso(end, default_tz=tz)
         cal_label = calendar_name or self.settings.calendar or "Subscribed ICS Feed"
         out: list[dict[str, Any]] = []
-        for ev in ics.parse_vevents(raw, tz=tz):
+        for ev in recur.occurrences(raw, start_dt, end_dt, tz):
             ev_start_raw = str(ev.get("dtstart") or "")
             ev_end_raw = str(ev.get("dtend") or ev_start_raw)
             if ev_start_raw:
@@ -450,7 +451,7 @@ class CaldavClient:
             zone_name = zone_key(zone)
             body = self._query_body(start, end, tz=zone_name)
             cal_name = self._calendar_name(calendar) or calendar
-            status, events = self._report(target_col, body, calendar_name=cal_name, tz=zone_name)
+            status, events = self._report(target_col, body, (start, end), calendar_name=cal_name, tz=zone_name)
             if status >= 400:
                 raise CaldavError(f"CalDAV REPORT {status}")
             events.sort(key=lambda row: str(row.get("dtstart") or ""))
@@ -458,7 +459,7 @@ class CaldavClient:
         zone = self._resolve_zone(timezone, self.base)
         zone_name = zone_key(zone)
         body = self._query_body(start, end, tz=zone_name)
-        status, events = self._report(self.base, body, tz=zone_name)
+        status, events = self._report(self.base, body, (start, end), tz=zone_name)
         if status < 400:
             events.sort(key=lambda row: str(row.get("dtstart") or ""))
             return events
@@ -478,7 +479,7 @@ class CaldavClient:
             cal_name = cals[idx].get("displayname") or "" if idx < len(cals) else ""
             row_zone = zone_key(self._resolve_zone(timezone, url))
             row_body = self._query_body(start, end, tz=row_zone)
-            st, rows = self._report(url, row_body, calendar_name=cal_name, tz=row_zone)
+            st, rows = self._report(url, row_body, (start, end), calendar_name=cal_name, tz=row_zone)
             last_status = st
             if st < 400:
                 events.extend(rows)
@@ -563,7 +564,9 @@ class CaldavClient:
         timezone: str | None = None,
         all_day: bool = False,
         status: str = "",
+        repeat: str = "",
     ) -> dict[str, Any]:
+        rule = recur.rule_of(repeat)
         if self.is_feed:
             raise CaldavError("Cannot add events to a read-only ICS feed URL")
         event_uid = uid or ics.new_uid()
@@ -579,6 +582,7 @@ class CaldavClient:
             timezone=zone_name,
             all_day=all_day,
             status=status,
+            rule=rule,
         )
         cal_name = self._calendar_name(calendar) if calendar else self._calendar_name_from_href(cal_col)
         href = urljoin(cal_col, f"{event_uid}.ics")

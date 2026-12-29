@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong>CalDAV feeler for agents (CLI + MCP).</strong><br>
-  Stdlib HTTP. The server expands recurrence. Passwords stay on the host.
+  <strong>A calendar for agents and their people (CLI + MCP + CalDAV).</strong><br>
+  A calendar of its own, and the one you already use. Stdlib only. Passwords stay on the host.
 </p>
 
 ## Quickstart
@@ -31,7 +31,15 @@ Source checkouts can also be installed and managed with [vand](https://github.co
 
 ## What it does
 
-List calendars, list events in a time range, add, update, delete. Recurrence rules stay on the CalDAV server (`time-range` report). Writes send `If-None-Match: *` on create and `If-Match` on update and delete, so a stale etag does not clobber.
+List calendars, list events in a time range, add (also repeated ones), update, delete.
+
+- **Own calendar** ("Klanker"), there without any account. One event is one `.ics` file under `users/<id>/calendars/own/`, in a shared workspace under `<ws>/calendars/own/`.
+- **Connected calendar**: one CalDAV account, or a read-only `.ics` feed. Shown together with the own one. When it does not answer, `list` returns `{"events": [...], "unreachable": why}` with the own events.
+- **To the outside**: `agents_calendar.outside.serve` answers CalDAV requests for the own calendar, so a phone can read and write it, and serves a link to look only. Both are off until the person switches them on. A web server has to pass `/caldav/` on, klanker does.
+
+Without `calendar`, new events go into the connected calendar, or into the own one if there is none or it cannot be written to.
+
+Writes send `If-None-Match: *` on create and `If-Match` on update and delete, so a stale etag does not clobber. Update and delete act on all dates of a repeated event.
 
 The password is never printed, logged, or returned by a tool.
 
@@ -39,7 +47,7 @@ The password is never printed, logged, or returned by a tool.
 
 ## Window in klanker
 
-[klanker](https://github.com/Lolaplex/klanker) lists this package on its plugin page. Added there, it shows the week, takes new events, deletes them and connects a calendar. The window talks to `agents-calendar serve --window`. The two tools for connecting exist only there, so no agent is offered a password field.
+[klanker](https://github.com/Lolaplex/klanker) lists this package on its plugin page. Added there, it shows the week, takes new events, deletes them, connects a calendar and gives the own one to other programs. The window talks to `agents-calendar serve --window`. The tools for connecting and sharing exist only there, so no agent is offered a password field.
 
 ---
 

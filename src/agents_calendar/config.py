@@ -18,6 +18,7 @@ try:
         ENV_SECRETS_ORDER,
         Host,
         Workspace,
+        delete_secret,
         resolve_secret,
         write_secret,
     )
@@ -25,6 +26,7 @@ except ImportError:
     ENV_SECRETS_ORDER = "AGENTS_SECRETS_ORDER"
     Host = None  # type: ignore[assignment]
     Workspace = None  # type: ignore[assignment]
+    delete_secret = None  # type: ignore[assignment]
     resolve_secret = None  # type: ignore[assignment]
     write_secret = None  # type: ignore[assignment]
 
@@ -275,6 +277,43 @@ def _user_calendar_path(ws) -> "Path | None":
     except Exception:
         return None
     return None
+
+
+def calendars_dir() -> Path:
+    """Where the own calendar lies: with the person, in a shared workspace with
+    the workspace."""
+    if Workspace is None:
+        return _fallback_host_dir() / "calendars"
+    ws = Workspace.from_env()
+    if callable(getattr(ws, "is_shared", None)) and ws.is_shared():
+        return ws.dir / "calendars"
+    known = _user_calendar_path(ws)
+    if known is None:
+        asked = os.environ.get("AGENTS_USER", "").strip()
+        # A person who is new here gets a folder, never the one of the owner.
+        known = (ws.host.resolve_user(asked, create=True) if asked else ws.host.ensure_owner_user()).calendar
+    return known.parent / "calendars"
+
+
+def has_account() -> bool:
+    """Whether another calendar was connected, working or not."""
+    return bool(_load_file().get("url"))
+
+
+def forget_settings() -> None:
+    """Disconnect the calendar that ``save_settings`` keeps."""
+    scope = _default_scope()
+    path = creds_path()
+    if scope == "user":
+        path = _user_calendar_path(Workspace.from_env()) or path
+    path.unlink(missing_ok=True)
+    if delete_secret is not None:
+        if scope == "workspace":
+            delete_secret("CALDAV_PASSWORD", ws=Workspace.from_env(), scope="workspace")
+        else:
+            delete_secret("CALDAV_PASSWORD", scope="host")
+    if has_account():
+        raise ConfigError("this calendar is set by the settings of the computer, remove it there")
 
 
 def _load_file() -> dict[str, str]:

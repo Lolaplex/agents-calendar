@@ -2,7 +2,7 @@
   "schema": "plugin/v1",
   "id": "calendar",
   "name": "Calendar",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "trust_tier": "L2",
   "render": "iframe-mcp",
   "entry": "./dist/index.html",
@@ -11,6 +11,9 @@
   "provides": [
     {"id": "calendar.window.connected", "tool": "calendar_connected"},
     {"id": "calendar.window.connect", "tool": "calendar_connect"},
+    {"id": "calendar.window.disconnect", "tool": "calendar_disconnect"},
+    {"id": "calendar.window.open", "tool": "calendar_open"},
+    {"id": "calendar.window.calendars", "tool": "calendar_calendars"},
     {"id": "calendar.window.list", "tool": "calendar_list"},
     {"id": "calendar.window.add", "tool": "calendar_add"},
     {"id": "calendar.window.delete", "tool": "calendar_delete"}

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A calendar of its own, there without any account. Shown together with a connected one, and still there when that one does not answer.
+- The own calendar for other programs: a CalDAV account with its own password, and a link to look only (`agents_calendar.outside`). Both are off by default.
+- Repeated events: `repeat` on add, and `list` returns one entry per date, also for `.ics` feeds and servers that do not expand them.
 - A window for klanker (`klanker_plugin`): the week, new events, delete, and connecting a calendar. klanker offers it on its plugin page once this package is installed.
 - `--help-json` emits `cordis_expose: true` so agents-harness auto-mounts this package's commands as Cordis tools when no checked-in manifest exists (#32/#34).
 - `--help-json` commands now carry `side_effects` and JSON `parameters` (required fields emit as the CLI's positional fallbacks), so agents-harness Cordis discovery classifies and maps calls live — `calendars`/`list`/`get` are read-only, the rest mutating.
