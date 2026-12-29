@@ -1,6 +1,7 @@
 """Generic CalDAV and live ICS feed HTTP client. Stdlib urllib + ElementTree."""
 from __future__ import annotations
 
+import hashlib
 import base64
 import xml.etree.ElementTree as ET
 from typing import Any, Callable
@@ -603,6 +604,24 @@ class CaldavClient:
         if cal_name:
             parsed["calendar"] = cal_name
         return parsed
+
+    def import_events(self, raw: str, calendar: str | None = None) -> dict[str, int]:
+        """Take over the events of an ``.ics`` file as they are. The same event
+        again replaces the one from before."""
+        if self.is_feed:
+            raise CaldavError("Cannot add events to a read-only ICS feed URL")
+        events = ics.split_events(raw)
+        for payload in events.values():
+            ics.parse_vevents(payload)  # all or nothing: a broken file is refused before the first write
+        target = self._event_collection(calendar) if events else ""
+        refused = 0
+        for uid, payload in events.items():
+            name = hashlib.sha256(uid.encode("utf-8")).hexdigest()[:32]
+            status, _headers, _body = self.request(
+                "PUT", urljoin(target, f"{name}.ics"), payload.encode("utf-8"), {"Content-Type": "text/calendar; charset=utf-8"}
+            )
+            refused += status not in (200, 201, 204)
+        return {"imported": len(events) - refused, "refused": refused}
 
     def get_event_raw(self, href: str) -> tuple[str, str]:
         url = self.resolve_href(href)

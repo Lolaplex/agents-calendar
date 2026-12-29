@@ -100,6 +100,7 @@ Primary surface. They mirror the CLI. Password never appears in the JSON.
 | `calendar_list` | VEVENTs between ISO `start` and `end`. Returns UTC and local times |
 | `calendar_get` | Get a single VEVENT by `href` with UTC and local times |
 | `calendar_add` | Create. `If-None-Match` so an existing UID is not overwritten |
+| `calendar_import` | Take over an `.ics` file as it is, without its guests. The same file again changes nothing |
 | `calendar_update` | Replace. `href` and `etag` come from `calendar_list` or `calendar_get` |
 | `calendar_delete` | Delete. Same `href` + `etag` pair |
 

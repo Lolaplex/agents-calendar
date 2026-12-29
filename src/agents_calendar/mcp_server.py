@@ -193,6 +193,17 @@ def calendar_delete(href: str, etag: str) -> str:
         return _err(exc)
 
 
+@mcp.tool()
+def calendar_import(ics_text: str, calendar: str = "") -> str:
+    """Take over all events of an .ics file, given as its text. Time zones,
+    repeats, exceptions and alarms stay, guests are left out so nobody gets a
+    mail. The same file again changes nothing. calendar as in calendar_add."""
+    try:
+        return _ok(_client().import_events(ics_text, calendar or None))
+    except (ConfigError, CaldavError, IcsError, ValueError) as exc:
+        return _err(exc)
+
+
 def add_window_tools() -> None:
     """Tools only a person's window gets (``serve --window``).
 

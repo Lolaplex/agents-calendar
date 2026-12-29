@@ -1,6 +1,7 @@
 """iCalendar read/write. Timed values use IANA zones; all-day values are dates."""
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone as dt_timezone
@@ -438,6 +439,30 @@ def event_blocks(raw: str) -> list[str]:
             blocks.append(current)
             current = None
     return ["\n".join(timezones + block) for block in blocks]
+
+
+def split_events(raw: str) -> dict[str, str]:
+    """A file with many events as one calendar object per event: uid and text.
+
+    Everything the file says stays: zones, repeats with their end and their
+    exceptions, alarms. Only the guests go, or the server of the calendar would
+    write to them. An event without a uid gets one from its content, so the same
+    file never comes in twice.
+    """
+    out: dict[str, list[str]] = {}
+    zones: dict[str, list[str]] = {}
+    for block in event_blocks(raw):
+        rows = block.split("\n")
+        start = next(at for at, row in enumerate(rows) if row.strip().upper() == "BEGIN:VEVENT")
+        event = [row for row in rows[start:] if not re.match(r"(ORGANIZER|ATTENDEE)[;:]", row, re.IGNORECASE)]
+        uid = next((value.strip() for _params, value in event_fields(block).get("UID", [])), "")
+        if not uid:
+            uid = hashlib.sha256("\n".join(event).encode("utf-8")).hexdigest()[:32]
+            event.insert(1, f"UID:{uid}")
+        out.setdefault(uid, []).extend(event)
+        zones[uid] = rows[:start]
+    head = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lolaplex//agents-calendar//EN"]
+    return {uid: _fold([*head, *zones[uid], *event, "END:VCALENDAR"]) for uid, event in out.items()}
 
 
 def event_fields(block: str) -> dict[str, list[tuple[dict[str, str], str]]]:

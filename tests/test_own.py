@@ -170,6 +170,36 @@ class OwnTest(unittest.TestCase):
         token = base64.b64encode(f"other:{password}".encode()).decode()
         assert outside.serve(calendars_dir().parent, "PROPFIND", "/caldav/", {"Authorization": f"Basic {token}"}, b"")[0] == 401
 
+    def test_a_file_is_taken_over_as_it_is(self):
+        rows = [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST",
+            "BEGIN:VEVENT", "UID:call", "SUMMARY:Call", "ORGANIZER:mailto:boss@example.test", "ATTENDEE;CN=Me:mailto:me@example.test",
+            "DTSTART;TZID=America/New_York:20260302T090000", "DURATION:PT45M", "RRULE:FREQ=WEEKLY;COUNT=3", "EXDATE;TZID=America/New_York:20260309T090000", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:call", "RECURRENCE-ID;TZID=America/New_York:20260316T090000", "SUMMARY:Call moved",
+            "DTSTART;TZID=America/New_York:20260317T090000", "DTEND;TZID=America/New_York:20260317T093000", "END:VEVENT",
+            "BEGIN:VEVENT", "SUMMARY:Fair", "DTSTART;VALUE=DATE:20260320", "DTEND;VALUE=DATE:20260322", "END:VEVENT",
+            "END:VCALENDAR", "",
+        ]
+        text = "\r\n".join(rows)
+        mine = hub.Calendars()
+        for _again in range(2):
+            assert mine.import_events(text) == {"imported": 2, "refused": 0}
+        found = [(row["summary"], row["dtstart_local"][:16], row["dtend_local"][:16]) for row in mine.list_events(*SPAN, timezone="Europe/Berlin")]
+        assert found == [
+            ("Call", "2026-03-02T15:00", "2026-03-02T15:45"),
+            ("Call moved", "2026-03-17T14:00", "2026-03-17T14:30"),
+            ("Fair", "2026-03-20", "2026-03-22"),
+        ]
+        stored = b"".join(own.Events().all().values())
+        assert b"example.test" not in stored and b"METHOD" not in stored
+
+    def test_a_broken_file_changes_nothing(self):
+        good = "BEGIN:VEVENT\nUID:a\nSUMMARY:A\nDTSTART:20260302T090000Z\nEND:VEVENT\n"
+        bad = "BEGIN:VEVENT\nUID:b\nSUMMARY:B\nDTSTART:nonsense\nEND:VEVENT\n"
+        with self.assertRaises(ValueError):
+            hub.Calendars().import_events(f"BEGIN:VCALENDAR\n{good}{bad}END:VCALENDAR\n")
+        assert own.Events().all() == {}
+
 
 if __name__ == "__main__":
     unittest.main()
