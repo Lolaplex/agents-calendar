@@ -8,14 +8,30 @@ const TEXT = {
     title: "Title", day: "Day", from: "From", to: "To", allDay: "All day", place: "Place", empty: "No events this week.",
     remove: "Delete", sure: "Really delete?", loading: "Loading…", connect: "Connect calendar",
     intro: "Enter the CalDAV address of your calendar, or the address of an .ics feed to only read it. Use an app password if your provider offers one. It stays on this computer.",
-    url: "Address", user: "User name", password: "Password", order: "The end must be after the start.", login: "Login refused. Check the user name and password.", nothing: "No calendar found at this address.", other: "Other calendar",
+    url: "Address", user: "User name", password: "Password", order: "The end must be after the start.", login: "Login refused. Check the user name and password.", nothing: "No calendar found at this address.",
+    repeat: "Repeat", once: "Never", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly", calendar: "Calendar", series: "Really delete all dates?",
+    links: "Connect and share", close: "Back", out: "Klanker in your other calendars", outIntro: "Add Klanker's calendar to your phone or computer as a CalDAV account. Changes go both ways.",
+    makePassword: "Create access", newPassword: "New password", stop: "Stop", server: "Server", copy: "Copy", copied: "Copied", once2: "You see this password only now. A new one replaces it.",
+    active: "Access is set up. For another device, or if you lost the password, create a new one. The old one then stops working.",
+    where: "iPhone: Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add CalDAV Account. Android: with the app DAVx⁵.",
+    link: "Link to look only", linkIntro: "Whoever has this link sees all your events here and changes nothing. It also works for Google Calendar (From URL).", makeLink: "Create link",
+    local: "Open Klanker through its internet address to do this. Other devices cannot reach this one.",
+    inside: "Your other calendar in Klanker", inIntro: "Show the calendar you already use here too. Klanker can then read it and write into it.", isIn: "Connected.", disconnect: "Disconnect", unreachable: "Your other calendar does not answer: ", again: "Its password is missing on this computer. Connect it again under “Connect and share”.",
   },
   de: {
     today: "Heute", back: "Vorige Woche", next: "Nächste Woche", add: "Neuer Termin", save: "Speichern", cancel: "Abbrechen",
     title: "Titel", day: "Tag", from: "Von", to: "Bis", allDay: "Ganztägig", place: "Ort", empty: "Keine Termine in dieser Woche.",
     remove: "Löschen", sure: "Wirklich löschen?", loading: "Lädt…", connect: "Kalender verbinden",
     intro: "Trage die CalDAV-Adresse deines Kalenders ein, oder die Adresse eines .ics-Abos, um nur zu lesen. Nimm ein App-Passwort, wenn dein Anbieter eins anbietet. Es bleibt auf diesem Computer.",
-    url: "Adresse", user: "Benutzername", password: "Passwort", order: "Das Ende muss nach dem Anfang liegen.", login: "Anmeldung abgelehnt. Prüfe Benutzername und Passwort.", nothing: "Unter dieser Adresse ist kein Kalender.", other: "Anderer Kalender",
+    url: "Adresse", user: "Benutzername", password: "Passwort", order: "Das Ende muss nach dem Anfang liegen.", login: "Anmeldung abgelehnt. Prüfe Benutzername und Passwort.", nothing: "Unter dieser Adresse ist kein Kalender.",
+    repeat: "Wiederholen", once: "Nie", daily: "Täglich", weekly: "Wöchentlich", monthly: "Monatlich", yearly: "Jährlich", calendar: "Kalender", series: "Wirklich alle Termine der Serie löschen?",
+    links: "Verbinden und teilen", close: "Zurück", out: "Klanker in deinen anderen Kalendern", outIntro: "Füge Klankers Kalender auf Handy oder Computer als CalDAV-Account hinzu. Änderungen gehen in beide Richtungen.",
+    makePassword: "Zugang erstellen", newPassword: "Neues Passwort", stop: "Beenden", server: "Server", copy: "Kopieren", copied: "Kopiert", once2: "Dieses Passwort siehst du nur jetzt. Ein neues ersetzt es.",
+    active: "Der Zugang ist eingerichtet. Für ein weiteres Gerät, oder wenn das Passwort weg ist, erstelle ein neues. Das alte gilt dann nicht mehr.",
+    where: "iPhone: Einstellungen → Apps → Kalender → Kalenderaccounts → Account hinzufügen → Andere → CalDAV-Account hinzufügen. Android: mit der App DAVx⁵.",
+    link: "Link nur zum Ansehen", linkIntro: "Wer diesen Link hat, sieht alle deine Termine hier und ändert nichts. Er geht auch für Google Kalender (Per URL).", makeLink: "Link erstellen",
+    local: "Öffne Klanker dafür über seine Internet-Adresse. Diese hier erreichen andere Geräte nicht.",
+    inside: "Dein anderer Kalender in Klanker", inIntro: "Zeig den Kalender, den du schon nutzt, auch hier. Klanker kann ihn dann lesen und hineinschreiben.", isIn: "Verbunden.", disconnect: "Trennen", unreachable: "Dein anderer Kalender antwortet nicht: ", again: "Auf diesem Computer fehlt das Passwort. Verbinde ihn unter „Verbinden und teilen“ neu.",
   },
 };
 
@@ -25,6 +41,10 @@ const waiting = new Map();
 let lang = "en";
 let t = TEXT.en;
 let monday = weekStart(new Date());
+/** What `connected` last said, and the calendars to write into. */
+let state = {};
+let calendars = [];
+let target = "";
 let count = 0;
 let turn = 0;
 
@@ -99,7 +119,7 @@ function field(label, props) {
 }
 
 function failure(error) {
-  const known = error.message.includes("login refused") ? t.login : error.message.includes("home-set not found") ? t.nothing : error.message;
+  const known = error.message === "login refused, check the user name and password" ? t.login : error.message.includes("home-set not found") ? t.nothing : error.message;
   return el("p", { className: "error", role: "alert", textContent: known });
 }
 
@@ -128,19 +148,81 @@ function onSave(form, button, action) {
   };
 }
 
-function showConnect(cancel) {
+function button(text, className, onclick) {
+  return el("button", { type: "button", textContent: text, className, onclick });
+}
+
+function connectForm() {
   const [urlLabel, url] = field(t.url, { type: "url", required: true, placeholder: "https://", name: "url" });
   const [userLabel, user] = field(t.user, { autocomplete: "off", name: "user" });
   const [passLabel, password] = field(t.password, { type: "password", autocomplete: "off", name: "password" });
-  const save = el("button", { className: "main", type: "button", textContent: t.connect });
-  const form = el("form", {}, el("h1", { textContent: t.connect }), el("p", { textContent: t.intro }), urlLabel, userLabel, passLabel,
-    el("div", { className: "row" }, save, cancel ? el("button", { type: "button", textContent: t.cancel, onclick: () => void showWeek() }) : null));
+  const save = button(t.connect, "main");
+  const form = el("form", {}, el("p", { textContent: t.intro }), urlLabel, userLabel, passLabel, el("div", { className: "row" }, save));
   onSave(form, save, async () => {
     await tool("connect", { url: url.value, username: user.value, password: password.value });
-    await showWeek();
+    await start();
   });
-  app.replaceChildren(form);
-  url.focus();
+  return form;
+}
+
+/** A value to take over by hand into another program. */
+function toCopy(label, value) {
+  const input = el("input", { value, readOnly: true, onfocus: () => input.select() });
+  const copy = button(t.copy, "", async () => {
+    input.focus();
+    input.select();
+    // The window may not use the clipboard of newer browsers.
+    if (document.execCommand("copy")) copy.textContent = t.copied;
+  });
+  return el("label", {}, label, el("div", { className: "row copy" }, input, copy));
+}
+
+function box(title, intro, ...rest) {
+  return el("section", { className: "box" }, el("h2", { textContent: title }), el("p", { textContent: intro }), ...rest);
+}
+
+function showLinks(fresh = {}) {
+  const parts = [el("header", {}, el("h1", { textContent: t.links }), button(t.close, "", () => void showWeek()))];
+  const outside = state.outside;
+  if (outside) {
+    const change = (what, on) => async () => {
+      const answer = await tool("open", { what, on });
+      state.outside = answer.outside;
+      showLinks(answer);
+    };
+    const doing = (text, className, what, on) => {
+      const node = button(text, className);
+      node.onclick = () => void act(node, node.closest("section"), change(what, on));
+      return node;
+    };
+    if (location.protocol !== "https:") {
+      parts.push(box(t.out, t.local));
+    } else {
+      const account = fresh.password
+        ? [toCopy(t.server, location.host), toCopy(t.user, fresh.user), toCopy(t.password, fresh.password), el("p", { textContent: t.once2 }), el("p", { textContent: t.where })]
+        : outside.account ? [el("p", { textContent: t.active })] : [];
+      parts.push(box(t.out, t.outIntro, ...account, el("div", { className: "row" },
+        doing(outside.account ? t.newPassword : t.makePassword, outside.account ? "" : "main", "password", true),
+        outside.account ? doing(t.stop, "danger", "password", false) : null)));
+      parts.push(box(t.link, t.linkIntro, outside.link ? toCopy(t.link, location.origin + outside.link) : null, el("div", { className: "row" },
+        outside.link ? doing(t.stop, "danger", "link", false) : doing(t.makeLink, "", "link", true))));
+    }
+  }
+  const broken = state.connected && state.problem;
+  const drop = button(t.disconnect, "danger");
+  drop.onclick = () => void act(drop, drop.closest("section"), async () => {
+    await tool("disconnect");
+    state = await tool("connected");
+    calendars = [];
+    showLinks();
+  });
+  parts.push(state.connected ? box(t.inside, broken ? t.again : t.isIn, broken ? connectForm() : null, el("div", { className: "row" }, drop)) : box(t.inside, t.inIntro, connectForm()));
+  app.replaceChildren(...parts);
+}
+
+function choice(label, options, props = {}) {
+  const select = el("select", props, ...options.map(([value, text]) => el("option", { value, textContent: text })));
+  return [el("label", {}, label, select), select];
 }
 
 function addForm(close) {
@@ -153,9 +235,14 @@ function addForm(close) {
   const [placeLabel, place] = field(t.place, { name: "place" });
   const whole = el("input", { type: "checkbox", name: "allDay" });
   whole.onchange = () => { from.disabled = to.disabled = whole.checked; };
+  const [repeatLabel, repeat] = choice(t.repeat, [["", t.once], ["daily", t.daily], ["weekly", t.weekly], ["monthly", t.monthly], ["yearly", t.yearly]], { name: "repeat" });
+  const writable = calendars.filter((row) => !row.components?.length || row.components.includes("VEVENT"));
+  const [calendarLabel, calendar] = choice(t.calendar, writable.map((row) => [row.href, row.displayname]), { name: "calendar" });
+  if (target) calendar.value = target;
+  calendar.onchange = () => { target = calendar.value; };
   const save = el("button", { className: "main", type: "button", textContent: t.save });
   const form = el("form", {}, titleLabel, el("div", { className: "row" }, dayLabel, fromLabel, toLabel),
-    el("label", { className: "check" }, whole, t.allDay), placeLabel,
+    el("label", { className: "check" }, whole, t.allDay), el("div", { className: "row" }, repeatLabel, writable.length > 1 ? calendarLabel : null), placeLabel,
     el("div", { className: "row" }, save, el("button", { type: "button", textContent: t.cancel, onclick: close })));
   onSave(form, save, async () => {
     if (!whole.checked && !(from.value && to.value > from.value)) throw new Error(t.order);
@@ -163,7 +250,7 @@ function addForm(close) {
       summary: title.value,
       dtstart: whole.checked ? day.value : `${day.value}T${from.value}:00`,
       dtend: whole.checked ? day.value : `${day.value}T${to.value}:00`,
-      all_day: whole.checked, location: place.value, timezone: zone,
+      all_day: whole.checked, location: place.value, timezone: zone, repeat: repeat.value, calendar: writable.length > 1 ? calendar.value : "",
     });
     monday = weekStart(new Date(`${day.value}T00:00`));
     await showWeek();
@@ -179,7 +266,7 @@ function eventRow(event, day) {
   remove.onclick = () => {
     if (!sure) {
       sure = true;
-      remove.textContent = t.sure;
+      remove.textContent = event.repeats ? t.series : t.sure;
       return;
     }
     void act(remove, more, async () => {
@@ -205,10 +292,14 @@ async function showWeek() {
       el("button", { type: "button", textContent: "‹", ariaLabel: t.back, onclick: go(plusDays(monday, -7)) }),
       el("button", { type: "button", textContent: t.today, onclick: go(new Date()) }),
       el("button", { type: "button", textContent: "›", ariaLabel: t.next, onclick: go(plusDays(monday, 7)) }), add),
-    place, list, el("button", { type: "button", textContent: t.other, onclick: () => showConnect(true) }));
+    place, list, button(t.links, "", () => showLinks()));
   let events;
+  let missing = "";
   try {
-    events = await tool("list", { start: iso(monday), end: iso(plusDays(monday, 7)), timezone: zone });
+    const answer = await tool("list", { start: iso(monday), end: iso(plusDays(monday, 7)), timezone: zone });
+    events = Array.isArray(answer) ? answer : answer.events;
+    missing = answer.unreachable || "";
+    if (!calendars.length) calendars = await tool("calendars");
   } catch (error) {
     if (mine === turn) list.replaceChildren(failure(error));
     return;
@@ -224,6 +315,7 @@ async function showWeek() {
     list.append(el("h2", { textContent: heading.format(day), className: iso(day) === iso(new Date()) ? "today" : "" }), ...rows.map((row) => eventRow(row, iso(day))));
   }
   if (!list.children.length) list.append(el("p", { textContent: t.empty }));
+  if (missing) list.prepend(failure(new Error(t.unreachable + (missing.includes("CALDAV_") ? t.again : missing))));
 }
 
 async function start() {
@@ -236,9 +328,9 @@ async function start() {
     for (const [name, value] of Object.entries(context.colors || {})) document.documentElement.style.setProperty(`--${name}`, value);
   } catch { /* An older app has no context. The defaults stay readable. */ }
   try {
-    const { connected } = await tool("connected");
-    if (connected) await showWeek();
-    else showConnect(false);
+    state = await tool("connected");
+    calendars = [];
+    await showWeek();
   } catch (error) {
     app.replaceChildren(failure(error));
   }

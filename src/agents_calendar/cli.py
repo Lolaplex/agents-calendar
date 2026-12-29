@@ -7,8 +7,9 @@ import sys
 from typing import Any
 
 from . import __version__
-from .client import CaldavClient, CaldavError, PreconditionFailed
-from .config import ConfigError, load_settings
+from .client import CaldavError, PreconditionFailed
+from .config import ConfigError
+from .hub import Calendars
 from .ics import IcsError
 
 
@@ -61,7 +62,7 @@ def help_json() -> dict[str, Any]:
                 ),
             },
             "add": {
-                "usage": "agents-calendar add [--calendar NAME] --summary TEXT --dtstart ISO --dtend ISO [--location TEXT] [--description TEXT] [--timezone TZ] [--all-day]",
+                "usage": "agents-calendar add [--calendar NAME] --summary TEXT --dtstart ISO --dtend ISO [--location TEXT] [--description TEXT] [--timezone TZ] [--all-day] [--repeat RULE]",
                 "description": "Create a VEVENT (If-None-Match: *). Naive dtstart/dtend are wall times in the resolved IANA zone. Z and numeric offsets are absolute. --all-day or dates write VALUE=DATE with an exclusive DTEND.",
                 "side_effects": "mutating",
                 "parameters": _obj(
@@ -74,6 +75,7 @@ def help_json() -> dict[str, Any]:
                         "description": s,
                         "timezone": {**s, "description": "IANA zone for naive wall times; Z and numeric offsets stay absolute. Default: CALDAV_TIMEZONE, calendar-timezone, host zone, UTC"},
                         "all_day": {"type": "boolean", "description": "All-day event (VALUE=DATE)"},
+                        "repeat": {**s, "description": "daily, weekly, monthly, yearly or RRULE text"},
                         "status": {**s, "description": "e.g. CONFIRMED, TENTATIVE"},
                     },
                     ["summary", "dtstart", "dtend"],
@@ -174,6 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_p.add_argument("--all-day", action="store_true", help="Mark as an all-day event")
     add_p.add_argument("--status", default="", help="Status (e.g. CONFIRMED, TENTATIVE)")
+    add_p.add_argument("--repeat", default="", help="daily, weekly, monthly, yearly or RRULE text")
     add_p.add_argument("summary_pos", nargs="?", default="")
     add_p.add_argument("dtstart_pos", nargs="?", default="")
     add_p.add_argument("dtend_pos", nargs="?", default="")
@@ -203,8 +206,8 @@ def _dump(payload: Any) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
-def _client() -> CaldavClient:
-    return CaldavClient(load_settings())
+def _client() -> Calendars:
+    return Calendars()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
                     timezone=args.timezone or None,
                     all_day=args.all_day,
                     status=args.status,
+                    repeat=args.repeat,
                 )
             )
             return 0

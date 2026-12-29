@@ -62,10 +62,10 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("calendar.json", msg)
         self.assertNotIn("secret", msg)
 
-    def test_cli_missing_env(self) -> None:
+    def test_the_own_calendar_needs_no_settings(self) -> None:
         from agents_calendar.cli import main
 
-        self.assertEqual(main(["calendars"]), 2)
+        self.assertEqual(main(["calendars"]), 0)
 
     def test_file_when_env_missing(self) -> None:
         self._write_json(url="https://dav.example/cal/", username="alice", password="file-secret")

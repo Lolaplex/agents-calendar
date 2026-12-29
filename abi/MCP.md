@@ -25,7 +25,7 @@ Collections under the configured URL.
 
 Fetch a single event by its href. Returns the rich event object with both UTC and local times.
 
-### `calendar_add(summary, dtstart, dtend, calendar="", location="", description="", timezone="", all_day=False, status="")`
+### `calendar_add(summary, dtstart, dtend, calendar="", location="", description="", timezone="", all_day=False, status="", repeat="")`
 
 Create. `If-None-Match: *`.
 
@@ -33,7 +33,7 @@ Pass `dtstart` and `dtend` as local wall time (`2026-11-29T16:00:00`). Set `time
 
 ### `calendar_update(href, etag, summary="", dtstart="", dtend="", location="", description="", timezone="", all_day=None, status="")`
 
-Replace. `If-Match` is the etag from `calendar_list` or `calendar_get`. Empty strings leave that field unchanged. Naive `dtstart` / `dtend` use `timezone` the same way as `calendar_add`. Properties you do not set — including `RRULE`, `EXDATE`, `VALARM`, `ATTENDEE`, and `X-` properties — are copied through. `SEQUENCE` increments. Changing only one bound keeps the other instant when the result is still ordered; if the edit would reverse the span, the previous duration is kept.
+Replace. `If-Match` is the etag from `calendar_list` or `calendar_get`. Empty strings leave that field unchanged. Naive `dtstart` / `dtend` use `timezone` the same way as `calendar_add`. A repeated event changes on all its dates. Properties you do not set — including `RRULE`, `EXDATE`, `VALARM`, `ATTENDEE`, and `X-` properties — are copied through. `SEQUENCE` increments. Changing only one bound keeps the other instant when the result is still ordered; if the edit would reverse the span, the previous duration is kept.
 
 ### `calendar_delete(href, etag)`
 

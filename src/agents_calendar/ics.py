@@ -202,6 +202,7 @@ def emit_vevent(
     timezone: str | None = None,
     all_day: bool = False,
     status: str = "",
+    rule: str = "",
 ) -> str:
     zone = resolve_timezone(timezone)
     date_start = is_date_only(dtstart)
@@ -243,6 +244,8 @@ def emit_vevent(
             f"SUMMARY:{_escape_text(summary)}",
         ]
     )
+    if rule:
+        lines.append(f"RRULE:{rule}")
     if location:
         lines.append(f"LOCATION:{_escape_text(location)}")
     if description:
@@ -369,6 +372,7 @@ def parse_vevent(raw: str, tz: str | ZoneInfo | None = None) -> dict[str, Any]:
     if status_raw:
         event["status"] = status_raw.strip().upper()
 
+    length = _duration(fields["DURATION"][1]) if "DURATION" in fields and not end_raw else None
     if all_day:
         if start_raw:
             start_day = format_date(_as_date(start_raw))
@@ -378,6 +382,8 @@ def parse_vevent(raw: str, tz: str | ZoneInfo | None = None) -> dict[str, Any]:
             end_day = format_date(_as_date(end_raw))
             event["dtend"] = end_day
             event["dtend_local"] = end_day
+        elif start_raw and length:
+            event["dtend"] = event["dtend_local"] = format_date(_as_date(start_raw) + length)
         return event
 
     if start_raw:
@@ -388,15 +394,23 @@ def parse_vevent(raw: str, tz: str | ZoneInfo | None = None) -> dict[str, Any]:
         end = _event_instant(end_params, end_raw, display=display, vtimezones=vtimezones, strict=False)
         event["dtend"] = format_utc(end)
         event["dtend_local"] = format_local(end, display)
+    elif start_raw and length:
+        event["dtend"] = format_utc(start + length)
+        event["dtend_local"] = format_local(start + length, display)
     return event
 
 
 def parse_vevents(raw: str, tz: str | ZoneInfo | None = None) -> list[dict[str, Any]]:
-    """Parse every VEVENT in one payload, in document order.
+    """Parse every VEVENT in one payload, in document order."""
+    return [parse_vevent(block, tz) for block in event_blocks(raw)]
 
-    A subscribed feed can pack several events into one resource. Each block is
-    parsed with the payload's VTIMEZONE definitions prepended, so a ``TZID``
-    that is not an IANA name still resolves.
+
+def event_blocks(raw: str) -> list[str]:
+    """Every VEVENT of a payload as text of its own.
+
+    A subscribed feed can pack several events into one resource. Each block has
+    the payload's VTIMEZONE definitions prepended, so a ``TZID`` that is not an
+    IANA name still resolves.
     """
     lines = _unfold(raw)
     timezones: list[str] = []
@@ -423,7 +437,30 @@ def parse_vevents(raw: str, tz: str | ZoneInfo | None = None) -> list[dict[str, 
         if upper == "END:VEVENT":
             blocks.append(current)
             current = None
-    return [parse_vevent("\n".join(timezones + block), tz) for block in blocks]
+    return ["\n".join(timezones + block) for block in blocks]
+
+
+def event_fields(block: str) -> dict[str, list[tuple[dict[str, str], str]]]:
+    """The properties of the event itself, without those of its alarms."""
+    out: dict[str, list[tuple[dict[str, str], str]]] = {}
+    inside: list[str] = []
+    for line in _unfold(block):
+        name, params, value = _parse_line(line) if ":" in line else ("", {}, "")
+        if name == "BEGIN":
+            inside.append(value.strip().upper())
+        elif name == "END":
+            del inside[-1:]
+        elif name and inside == ["VEVENT"]:
+            out.setdefault(name, []).append((params, value))
+    return out
+
+
+def _duration(value: str) -> timedelta | None:
+    found = re.fullmatch(r"\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", value.strip().upper())
+    if not found:
+        return None
+    weeks, days, hours, minutes, seconds = (int(n or 0) for n in found.groups())
+    return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
 def _parsed_instant(parsed: dict[str, Any], utc_key: str, local_key: str) -> datetime:

@@ -10,7 +10,9 @@ except ImportError:  # pragma: no cover - legacy fallback
     from mcp.server.fastmcp import FastMCP
 
 from .client import CaldavClient, CaldavError, PreconditionFailed
-from .config import ConfigError, Settings, is_local_url, load_settings, normalize_calendar_url, save_settings
+from . import outside, own
+from .config import ConfigError, Settings, calendars_dir, forget_settings, has_account, is_local_url, load_settings, normalize_calendar_url, save_settings, workspace_dir
+from .hub import Calendars
 from .ics import IcsError
 
 mcp = FastMCP("agents-calendar")
@@ -23,8 +25,8 @@ except Exception:
     pass
 
 
-def _client() -> CaldavClient:
-    return CaldavClient(load_settings())
+def _client() -> Calendars:
+    return Calendars()
 
 
 def _ok(payload: object) -> str:
@@ -37,7 +39,7 @@ def _err(exc: Exception) -> str:
 
 @mcp.tool()
 def calendar_calendars() -> str:
-    """List calendar collections under CALDAV_URL."""
+    """List the calendars: the own one ("Klanker"), and those of a connected account."""
     try:
         return _ok(_client().calendars())
     except (ConfigError, CaldavError, IcsError) as exc:
@@ -46,7 +48,11 @@ def calendar_calendars() -> str:
 
 @mcp.tool()
 def calendar_list(start: str, end: str, calendar: str = "", timezone: str = "") -> str:
-    """List VEVENTs between start and end. The server expands RRULE.
+    """List events between start and end, of the own calendar and the connected one.
+
+    A repeated event comes once per date, with "repeats": true. When the connected
+    calendar does not answer, the result is {"events": [...], "unreachable": why}:
+    say so instead of taking its days for free.
 
     Pass start and end as local wall time (2026-10-22T10:00:00) or as absolute
     instants (Z or a numeric offset). A date (2026-10-22) is 00:00 in the resolved
@@ -94,8 +100,13 @@ def calendar_add(
     timezone: str = "",
     all_day: bool = False,
     status: str = "",
+    repeat: str = "",
 ) -> str:
-    """Create a VEVENT (If-None-Match: *).
+    """Create an event. calendar names one from calendar_calendars. Without it the
+    event goes into the connected calendar, or into the own one if there is none.
+
+    repeat: daily, weekly, monthly, yearly, or RRULE text such as
+    FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20270630.
 
     Pass dtstart and dtend as local wall time, for example 2026-11-29T16:00:00
     or 2026-11-29 16:00. Do not convert that wall time to UTC first. timezone is
@@ -126,6 +137,7 @@ def calendar_add(
                 timezone=timezone or None,
                 all_day=all_day,
                 status=status,
+                repeat=repeat,
             )
         )
     except (ConfigError, CaldavError, PreconditionFailed, IcsError, ValueError) as exc:
@@ -145,7 +157,7 @@ def calendar_update(
     all_day: bool | None = None,
     status: str = "",
 ) -> str:
-    """Update a VEVENT. href and etag come from calendar_list or calendar_get. If-Match is required.
+    """Update an event, all dates of a repeated one. href and etag come from calendar_list or calendar_get. If-Match is required.
 
     Empty strings leave that field unchanged. Naive dtstart/dtend are wall times
     in timezone, same rules as calendar_add. RRULE, EXDATE, VALARM, ATTENDEE,
@@ -174,7 +186,7 @@ def calendar_update(
 
 @mcp.tool()
 def calendar_delete(href: str, etag: str) -> str:
-    """Delete a VEVENT. href and etag come from calendar_list or calendar_get. If-Match is required."""
+    """Delete an event, all dates of a repeated one. href and etag come from calendar_list or calendar_get. If-Match is required."""
     try:
         return _ok(_client().delete_event(href, etag))
     except (ConfigError, CaldavError, PreconditionFailed, IcsError, ValueError) as exc:
@@ -188,12 +200,39 @@ def add_window_tools() -> None:
 
     @mcp.tool()
     def calendar_connected() -> str:
-        """Whether a calendar is connected."""
+        """The own calendar, whether another one is connected, and who may look from outside."""
+        problem = ""
         try:
-            load_settings()
-        except ConfigError:
-            return _ok({"connected": False})
-        return _ok({"connected": True})
+            other = has_account()
+            if other:
+                load_settings()
+        except ConfigError as exc:
+            other, problem = True, str(exc)
+        shared = calendars_dir().parent == workspace_dir()
+        return _ok({"connected": other, "problem": problem, "own": own.NAME, "outside": None if shared else outside.status()})
+
+    @mcp.tool()
+    def calendar_disconnect() -> str:
+        """Forget the connected calendar. Its events stay where they are."""
+        try:
+            forget_settings()
+        except (ConfigError, OSError, RuntimeError) as exc:
+            return _err(exc)
+        return _ok({"connected": False})
+
+    @mcp.tool()
+    def calendar_open(what: str, on: bool) -> str:
+        """Let programs of the person in ("password"), or anybody with a link ("link")."""
+        if what not in ("password", "link") or calendars_dir().parent == workspace_dir():
+            return _err(ConfigError("this calendar cannot be shared that way"))
+        fresh = {}
+        if not on:
+            outside.close(what)
+        elif what == "link":
+            outside.open_link()
+        else:
+            fresh = outside.open_account()
+        return _ok({"outside": outside.status(), **fresh})
 
     @mcp.tool()
     def calendar_connect(url: str, username: str = "", password: str = "") -> str:
