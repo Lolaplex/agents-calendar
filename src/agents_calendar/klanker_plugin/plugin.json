@@ -16,6 +16,7 @@
     {"id": "calendar.window.calendars", "tool": "calendar_calendars"},
     {"id": "calendar.window.list", "tool": "calendar_list"},
     {"id": "calendar.window.add", "tool": "calendar_add"},
+    {"id": "calendar.window.import", "tool": "calendar_import"},
     {"id": "calendar.window.delete", "tool": "calendar_delete"}
   ],
   "contributions": {"tabs": [{"id": "calendar", "title": "Calendar", "icon": "calendar"}]}

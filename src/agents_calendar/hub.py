@@ -64,6 +64,11 @@ class Calendars:
             return {**self.own.add_event(**fields), "calendar": own.NAME}
         return self._for(calendar or "").add_event(calendar=calendar, **fields)
 
+    def import_events(self, raw: str, calendar: str | None = None) -> dict[str, int]:
+        if self._is_own(calendar) or (not calendar and (self.other is None or self.other.is_feed)):
+            return self.own.import_events(raw)
+        return self._for(calendar or "").import_events(raw, calendar)
+
     def get_event(self, href: str, timezone: str | None = None) -> dict[str, Any]:
         return self._for(href).get_event(href, timezone=timezone)
 

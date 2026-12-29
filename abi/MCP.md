@@ -31,6 +31,10 @@ Create. `If-None-Match: *`.
 
 Pass `dtstart` and `dtend` as local wall time (`2026-11-29T16:00:00`). Set `timezone` to an IANA name when it is not already configured. Do not convert that wall time to UTC first. A value with `Z` or a numeric offset is kept as that instant. `all_day=true` or a date (`2026-11-29`) writes `VALUE=DATE`; `dtend` is exclusive, and the same date as `dtstart` means one day. A spring-forward gap or a fall-back overlap without an offset returns `{"error": "..."}`. The stored object uses `TZID` and `VTIMEZONE`, so a server-side weekly rule stays on the same wall clock across DST. Returns the event dictionary.
 
+### `calendar_import(ics_text, calendar="")`
+
+Takes over all events of an `.ics` file. Zones, repeats, exceptions and alarms stay as they are. `ORGANIZER` and `ATTENDEE` are left out, so no server writes to the guests. The same UID again replaces the event. Returns `imported` and `refused`.
+
 ### `calendar_update(href, etag, summary="", dtstart="", dtend="", location="", description="", timezone="", all_day=None, status="")`
 
 Replace. `If-Match` is the etag from `calendar_list` or `calendar_get`. Empty strings leave that field unchanged. Naive `dtstart` / `dtend` use `timezone` the same way as `calendar_add`. A repeated event changes on all its dates. Properties you do not set — including `RRULE`, `EXDATE`, `VALARM`, `ATTENDEE`, and `X-` properties — are copied through. `SEQUENCE` increments. Changing only one bound keeps the other instant when the result is still ordered; if the edit would reverse the span, the previous duration is kept.

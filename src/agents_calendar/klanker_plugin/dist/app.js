@@ -19,6 +19,7 @@ const TEXT = {
     inside: "Your other calendar in Klanker", inIntro: "Show the calendar you already use here too. Klanker can then read it and write into it.", isIn: "Connected.", disconnect: "Disconnect", unreachable: "Your other calendar does not answer: ", again: "Its password is missing on this computer. Connect it again under “Connect and share”.",
     week: "Week", month: "Month", emptyMonth: "No events this month.", import: "Import .ics", noEvents: "No events in this file.",
     imported: (n) => `${n} event${n === 1 ? "" : "s"} imported.`,
+    refused: (n) => `The calendar refused ${n}.`,
   },
   de: {
     today: "Heute", back: "Vorige Woche", next: "Nächste Woche", add: "Neuer Termin", save: "Speichern", cancel: "Abbrechen",
@@ -36,6 +37,7 @@ const TEXT = {
     inside: "Dein anderer Kalender in Klanker", inIntro: "Zeig den Kalender, den du schon nutzt, auch hier. Klanker kann ihn dann lesen und hineinschreiben.", isIn: "Verbunden.", disconnect: "Trennen", unreachable: "Dein anderer Kalender antwortet nicht: ", again: "Auf diesem Computer fehlt das Passwort. Verbinde ihn unter „Verbinden und teilen“ neu.",
     week: "Woche", month: "Monat", emptyMonth: "Keine Termine in diesem Monat.", import: ".ics importieren", noEvents: "Keine Termine in dieser Datei.",
     imported: (n) => `${n} ${n === 1 ? "Termin" : "Termine"} importiert.`,
+    refused: (n) => `${n} hat der Kalender abgelehnt.`,
   },
 };
 
@@ -294,94 +296,14 @@ function eventRow(event, day) {
   return row;
 }
 
-/** Folds the continuation lines of an iCalendar stream back into one. */
-function unfoldIcs(text) {
-  const flat = [];
-  for (const line of text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
-    if (/^[ \t]/.test(line) && flat.length) flat[flat.length - 1] += line.slice(1);
-    else if (line.trim()) flat.push(line);
-  }
-  return flat;
-}
-
-function unesc(value) {
-  return value.replace(/\\n/gi, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
-}
-
-/** An iCalendar date or date-time as the shapes `add` already takes. */
-function icsDate(value, params) {
-  const dateOnly = /VALUE=DATE(?!-TIME)/.test(params) || !/T/.test(value);
-  const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/.exec(value);
-  if (!match) return null;
-  const [, year, month, day, hour, minute, second, zulu] = match;
-  if (dateOnly) return { stamp: `${year}-${month}-${day}`, allDay: true };
-  const stamp = `${year}-${month}-${day}T${hour}:${minute}:${second || "00"}${zulu ? "Z" : ""}`;
-  return { stamp, allDay: false };
-}
-
-/** The VEVENTs of a single .ics file, cut down to what `add` understands. */
-function parseIcs(text) {
-  const events = [];
-  let current = null;
-  for (const line of unfoldIcs(text)) {
-    if (line === "BEGIN:VEVENT") current = {};
-    else if (line === "END:VEVENT") {
-      if (current?.dtstart) events.push(current);
-      current = null;
-    } else if (current) {
-      const match = /^([A-Z0-9-]+)(;[^:]*)?:(.*)$/.exec(line);
-      if (!match) continue;
-      const [, name, rawParams, rawValue] = match;
-      const params = (rawParams || "").toUpperCase();
-      const value = rawValue;
-      if (name === "SUMMARY") current.summary = unesc(value);
-      else if (name === "LOCATION") current.location = unesc(value);
-      else if (name === "DTSTART") {
-        const parsed = icsDate(value, params);
-        if (parsed) {
-          current.dtstart = parsed.stamp;
-          current.all_day = parsed.allDay;
-        }
-      } else if (name === "DTEND") {
-        const parsed = icsDate(value, params);
-        if (parsed) current.dtend = parsed.stamp;
-      } else if (name === "RRULE") {
-        const freq = /FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.exec(value.toUpperCase());
-        if (freq) current.repeat = freq[1].toLowerCase();
-      }
-    }
-  }
-  return events;
-}
-
 async function importFile(input) {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
-  let text;
   try {
-    text = await file.text();
-  } catch {
-    flash = { text: t.noEvents, error: true };
-    await render();
-    return;
-  }
-  try {
-    const events = parseIcs(text);
-    if (!events.length) throw new Error(t.noEvents);
-    for (const event of events) {
-      await tool("add", {
-        summary: event.summary || "",
-        dtstart: event.dtstart,
-        dtend: event.dtend || event.dtstart,
-        all_day: Boolean(event.all_day),
-        location: event.location || "",
-        timezone: zone,
-        repeat: event.repeat || "",
-        calendar: target || "",
-      });
-    }
-    flash = { text: t.imported(events.length), error: false };
+    const answer = await tool("import", { ics_text: await file.text(), calendar: target || "" });
+    if (!answer.imported && !answer.refused) throw new Error(t.noEvents);
+    flash = { text: t.imported(answer.imported) + (answer.refused ? ` ${t.refused(answer.refused)}` : ""), error: answer.refused > 0 };
   } catch (error) {
     flash = { text: error.message, error: true };
   }
@@ -431,7 +353,7 @@ function header(titleText, goPrev, goToday, goNext, add) {
     el("button", { type: "button", textContent: "‹", ariaLabel: t.back, onclick: goPrev }),
     el("button", { type: "button", textContent: t.today, onclick: goToday }),
     el("button", { type: "button", textContent: "›", ariaLabel: t.next, onclick: goNext }),
-    switcher(), add, importControl());
+    switcher(), add);
 }
 
 async function showWeek() {
@@ -445,7 +367,7 @@ async function showWeek() {
   const list = el("section", {}, el("p", { textContent: t.loading }));
   app.replaceChildren(
     header(range, go(plusDays(monday, -7)), go(new Date()), go(plusDays(monday, 7)), add),
-    flashNote(), place, list, button(t.links, "", () => showLinks()));
+    flashNote() || "", place, list, el("div", { className: "row" }, button(t.links, "", () => showLinks()), importControl()));
   let events;
   let missing = "";
   try {
@@ -508,7 +430,7 @@ async function showMonth() {
   const detail = el("section", {});
   app.replaceChildren(
     header(title, shift(-1), today, shift(1), add),
-    flashNote(), place, grid, detail, button(t.links, "", () => showLinks()));
+    flashNote() || "", place, grid, detail, el("div", { className: "row" }, button(t.links, "", () => showLinks()), importControl()));
   let events;
   let missing = "";
   try {
@@ -570,13 +492,8 @@ function refresh() {
 }
 
 function armLiveRefresh() {
-  setInterval(refresh, 15000);
+  setInterval(refresh, 60000); // a connected calendar is asked over the network each time
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-  try {
-    const source = new EventSource("/v1/events");
-    source.onmessage = () => refresh();
-    source.onerror = () => { source.close(); };
-  } catch { /* The window has no network of its own. Polling still covers it. */ }
 }
 
 async function start() {

@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Importing an `.ics` file keeps its time zones, durations, the end and exceptions of repeats, and alarms. The window rebuilt every event from a few fields before: other zones were read as the own one and "five times" became "forever". The same file again no longer doubles the events. New tool `calendar_import`.
+- The calendar window no longer shows the word "null" above the events. The month on a phone shows titles instead of cut-off times.
+
 ### Added
-- Added Month View toggle (Week/Month), live auto-refresh (15s poll + visibilitychange + fail-soft SSE), and single-`.ics` file import to the Klanker calendar plugin UI.
+- Added Month View toggle (Week/Month), a quiet reload every minute and when the window is shown again, and single-`.ics` file import to the Klanker calendar plugin UI.
 - A calendar of its own, there without any account. Shown together with a connected one, and still there when that one does not answer.
 - The own calendar for other programs: a CalDAV account with its own password, and a link to look only (`agents_calendar.outside`). Both are off by default.
 - Repeated events: `repeat` on add, and `list` returns one entry per date, also for `.ics` feeds and servers that do not expand them.
