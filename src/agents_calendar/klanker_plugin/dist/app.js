@@ -17,6 +17,8 @@ const TEXT = {
     link: "Link to look only", linkIntro: "Whoever has this link sees all your events here and changes nothing. It also works for Google Calendar (From URL).", makeLink: "Create link",
     local: "Open Klanker through its internet address to do this. Other devices cannot reach this one.",
     inside: "Your other calendar in Klanker", inIntro: "Show the calendar you already use here too. Klanker can then read it and write into it.", isIn: "Connected.", disconnect: "Disconnect", unreachable: "Your other calendar does not answer: ", again: "Its password is missing on this computer. Connect it again under “Connect and share”.",
+    week: "Week", month: "Month", emptyMonth: "No events this month.", import: "Import .ics", noEvents: "No events in this file.",
+    imported: (n) => `${n} event${n === 1 ? "" : "s"} imported.`,
   },
   de: {
     today: "Heute", back: "Vorige Woche", next: "Nächste Woche", add: "Neuer Termin", save: "Speichern", cancel: "Abbrechen",
@@ -32,6 +34,8 @@ const TEXT = {
     link: "Link nur zum Ansehen", linkIntro: "Wer diesen Link hat, sieht alle deine Termine hier und ändert nichts. Er geht auch für Google Kalender (Per URL).", makeLink: "Link erstellen",
     local: "Öffne Klanker dafür über seine Internet-Adresse. Diese hier erreichen andere Geräte nicht.",
     inside: "Dein anderer Kalender in Klanker", inIntro: "Zeig den Kalender, den du schon nutzt, auch hier. Klanker kann ihn dann lesen und hineinschreiben.", isIn: "Verbunden.", disconnect: "Trennen", unreachable: "Dein anderer Kalender antwortet nicht: ", again: "Auf diesem Computer fehlt das Passwort. Verbinde ihn unter „Verbinden und teilen“ neu.",
+    week: "Woche", month: "Monat", emptyMonth: "Keine Termine in diesem Monat.", import: ".ics importieren", noEvents: "Keine Termine in dieser Datei.",
+    imported: (n) => `${n} ${n === 1 ? "Termin" : "Termine"} importiert.`,
   },
 };
 
@@ -41,6 +45,11 @@ const waiting = new Map();
 let lang = "en";
 let t = TEXT.en;
 let monday = weekStart(new Date());
+let cursor = new Date();
+let view = "week";
+let selected = "";
+let flash = null;
+let reopen = new Set();
 /** What `connected` last said, and the calendars to write into. */
 let state = {};
 let calendars = [];
@@ -182,7 +191,7 @@ function box(title, intro, ...rest) {
 }
 
 function showLinks(fresh = {}) {
-  const parts = [el("header", {}, el("h1", { textContent: t.links }), button(t.close, "", () => void showWeek()))];
+  const parts = [el("header", {}, el("h1", { textContent: t.links }), button(t.close, "", () => void render()))];
   const outside = state.outside;
   if (outside) {
     const change = (what, on) => async () => {
@@ -225,9 +234,9 @@ function choice(label, options, props = {}) {
   return [el("label", {}, label, select), select];
 }
 
-function addForm(close) {
+function addForm(close, preset) {
   const now = new Date();
-  const today = weekStart(now).getTime() === monday.getTime() ? now : monday;
+  const today = preset || (weekStart(now).getTime() === monday.getTime() ? now : monday);
   const [titleLabel, title] = field(t.title, { required: true, name: "title" });
   const [dayLabel, day] = field(t.day, { type: "date", required: true, value: iso(today), name: "day" });
   const [fromLabel, from] = field(t.from, { type: "time", value: "10:00", name: "from" });
@@ -252,8 +261,10 @@ function addForm(close) {
       dtend: whole.checked ? day.value : `${day.value}T${to.value}:00`,
       all_day: whole.checked, location: place.value, timezone: zone, repeat: repeat.value, calendar: writable.length > 1 ? calendar.value : "",
     });
-    monday = weekStart(new Date(`${day.value}T00:00`));
-    await showWeek();
+    const when = new Date(`${day.value}T00:00`);
+    monday = weekStart(when);
+    cursor = when;
+    await render();
   });
   return form;
 }
@@ -271,35 +282,174 @@ function eventRow(event, day) {
     }
     void act(remove, more, async () => {
       await tool("delete", { href: event.href, etag: event.etag });
-      await showWeek();
+      await render();
     });
   };
   if (event.href && event.etag) more.append(remove);
-  return el("details", {}, el("summary", {}, el("time", { textContent: hours(event, day) }), el("span", { textContent: event.summary || "–" })), more);
+  const row = el("details", {}, el("summary", {}, el("time", { textContent: hours(event, day) }), el("span", { textContent: event.summary || "–" })), more);
+  if (event.href) {
+    row.dataset.href = event.href;
+    if (reopen.has(event.href)) row.open = true;
+  }
+  return row;
+}
+
+/** Folds the continuation lines of an iCalendar stream back into one. */
+function unfoldIcs(text) {
+  const flat = [];
+  for (const line of text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
+    if (/^[ \t]/.test(line) && flat.length) flat[flat.length - 1] += line.slice(1);
+    else if (line.trim()) flat.push(line);
+  }
+  return flat;
+}
+
+function unesc(value) {
+  return value.replace(/\\n/gi, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+}
+
+/** An iCalendar date or date-time as the shapes `add` already takes. */
+function icsDate(value, params) {
+  const dateOnly = /VALUE=DATE(?!-TIME)/.test(params) || !/T/.test(value);
+  const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/.exec(value);
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second, zulu] = match;
+  if (dateOnly) return { stamp: `${year}-${month}-${day}`, allDay: true };
+  const stamp = `${year}-${month}-${day}T${hour}:${minute}:${second || "00"}${zulu ? "Z" : ""}`;
+  return { stamp, allDay: false };
+}
+
+/** The VEVENTs of a single .ics file, cut down to what `add` understands. */
+function parseIcs(text) {
+  const events = [];
+  let current = null;
+  for (const line of unfoldIcs(text)) {
+    if (line === "BEGIN:VEVENT") current = {};
+    else if (line === "END:VEVENT") {
+      if (current?.dtstart) events.push(current);
+      current = null;
+    } else if (current) {
+      const match = /^([A-Z0-9-]+)(;[^:]*)?:(.*)$/.exec(line);
+      if (!match) continue;
+      const [, name, rawParams, rawValue] = match;
+      const params = (rawParams || "").toUpperCase();
+      const value = rawValue;
+      if (name === "SUMMARY") current.summary = unesc(value);
+      else if (name === "LOCATION") current.location = unesc(value);
+      else if (name === "DTSTART") {
+        const parsed = icsDate(value, params);
+        if (parsed) {
+          current.dtstart = parsed.stamp;
+          current.all_day = parsed.allDay;
+        }
+      } else if (name === "DTEND") {
+        const parsed = icsDate(value, params);
+        if (parsed) current.dtend = parsed.stamp;
+      } else if (name === "RRULE") {
+        const freq = /FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.exec(value.toUpperCase());
+        if (freq) current.repeat = freq[1].toLowerCase();
+      }
+    }
+  }
+  return events;
+}
+
+async function importFile(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    flash = { text: t.noEvents, error: true };
+    await render();
+    return;
+  }
+  try {
+    const events = parseIcs(text);
+    if (!events.length) throw new Error(t.noEvents);
+    for (const event of events) {
+      await tool("add", {
+        summary: event.summary || "",
+        dtstart: event.dtstart,
+        dtend: event.dtend || event.dtstart,
+        all_day: Boolean(event.all_day),
+        location: event.location || "",
+        timezone: zone,
+        repeat: event.repeat || "",
+        calendar: target || "",
+      });
+    }
+    flash = { text: t.imported(events.length), error: false };
+  } catch (error) {
+    flash = { text: error.message, error: true };
+  }
+  await render();
+}
+
+function importControl() {
+  const input = el("input", { type: "file", accept: ".ics,text/calendar", className: "file" });
+  input.onchange = () => void importFile(input);
+  return el("label", { className: "import" }, input, t.import);
+}
+
+function switcher() {
+  const pick = (next) => () => {
+    if (view === next) return;
+    view = next;
+    selected = "";
+    flash = null;
+    void render();
+  };
+  return el("div", { className: "switch", role: "group" },
+    button(t.week, view === "week" ? "on" : "", pick("week")),
+    button(t.month, view === "month" ? "on" : "", pick("month")));
+}
+
+function render() {
+  return view === "month" ? showMonth() : showWeek();
+}
+
+function flashNote() {
+  return flash ? el("p", { className: flash.error ? "error" : "note", role: flash.error ? "alert" : "status", textContent: flash.text }) : null;
+}
+
+async function fetchEvents(start, end) {
+  const answer = await tool("list", { start: iso(start), end: iso(end), timezone: zone });
+  const events = Array.isArray(answer) ? answer : answer.events;
+  if (!calendars.length) calendars = await tool("calendars");
+  return { events, missing: answer.unreachable || "" };
+}
+
+function missingNote(missing) {
+  return missing ? failure(new Error(t.unreachable + (missing.includes("CALDAV_") ? t.again : missing))) : null;
+}
+
+function header(titleText, goPrev, goToday, goNext, add) {
+  return el("header", {}, el("h1", { textContent: titleText }),
+    el("button", { type: "button", textContent: "‹", ariaLabel: t.back, onclick: goPrev }),
+    el("button", { type: "button", textContent: t.today, onclick: goToday }),
+    el("button", { type: "button", textContent: "›", ariaLabel: t.next, onclick: goNext }),
+    switcher(), add, importControl());
 }
 
 async function showWeek() {
   const mine = ++turn;
   const last = plusDays(monday, 6);
   const range = new Intl.DateTimeFormat(lang, { day: "numeric", month: "long", year: "numeric" }).formatRange(monday, last);
-  const go = (day) => () => { monday = weekStart(day); void showWeek(); };
+  const go = (day) => () => { monday = weekStart(day); flash = null; void showWeek(); };
   const place = el("div");
   const add = el("button", { className: "main", type: "button", textContent: t.add });
   add.onclick = () => { const form = addForm(() => place.replaceChildren()); place.replaceChildren(form); form.querySelector("input").focus(); };
   const list = el("section", {}, el("p", { textContent: t.loading }));
   app.replaceChildren(
-    el("header", {}, el("h1", { textContent: range }),
-      el("button", { type: "button", textContent: "‹", ariaLabel: t.back, onclick: go(plusDays(monday, -7)) }),
-      el("button", { type: "button", textContent: t.today, onclick: go(new Date()) }),
-      el("button", { type: "button", textContent: "›", ariaLabel: t.next, onclick: go(plusDays(monday, 7)) }), add),
-    place, list, button(t.links, "", () => showLinks()));
+    header(range, go(plusDays(monday, -7)), go(new Date()), go(plusDays(monday, 7)), add),
+    flashNote(), place, list, button(t.links, "", () => showLinks()));
   let events;
   let missing = "";
   try {
-    const answer = await tool("list", { start: iso(monday), end: iso(plusDays(monday, 7)), timezone: zone });
-    events = Array.isArray(answer) ? answer : answer.events;
-    missing = answer.unreachable || "";
-    if (!calendars.length) calendars = await tool("calendars");
+    ({ events, missing } = await fetchEvents(monday, plusDays(monday, 7)));
   } catch (error) {
     if (mine === turn) list.replaceChildren(failure(error));
     return;
@@ -315,7 +465,118 @@ async function showWeek() {
     list.append(el("h2", { textContent: heading.format(day), className: iso(day) === iso(new Date()) ? "today" : "" }), ...rows.map((row) => eventRow(row, iso(day))));
   }
   if (!list.children.length) list.append(el("p", { textContent: t.empty }));
-  if (missing) list.prepend(failure(new Error(t.unreachable + (missing.includes("CALDAV_") ? t.again : missing))));
+  if (missing) list.prepend(missingNote(missing));
+}
+
+/** The day detail under the month grid: inspect, delete, add. */
+function dayDetail(day, events, detail) {
+  detail.replaceChildren();
+  const rows = events.filter((event) => event.dtstart_local && onDay(event, day));
+  rows.sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.dtstart_local.localeCompare(b.dtstart_local));
+  const heading = new Intl.DateTimeFormat(lang, { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${day}T00:00`));
+  detail.append(el("h2", { textContent: heading, className: day === iso(new Date()) ? "today" : "" }));
+  const place = el("div");
+  const add = el("button", { className: "main", type: "button", textContent: t.add });
+  add.onclick = () => {
+    const form = addForm(() => place.replaceChildren(), new Date(`${day}T00:00`));
+    place.replaceChildren(form);
+    form.querySelector("input").focus();
+  };
+  detail.append(...rows.map((row) => eventRow(row, day)), place, el("div", { className: "row" }, add));
+}
+
+async function showMonth() {
+  const mine = ++turn;
+  const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+  const start = weekStart(first);
+  const inMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;
+  const cells = Math.ceil((lead + inMonth) / 7) * 7;
+  const end = plusDays(start, cells);
+  const title = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(first);
+  const shift = (months) => () => {
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + months, 1);
+    selected = "";
+    flash = null;
+    void showMonth();
+  };
+  const today = () => { cursor = new Date(); selected = ""; flash = null; void showMonth(); };
+  const place = el("div");
+  const add = el("button", { className: "main", type: "button", textContent: t.add });
+  add.onclick = () => { const form = addForm(() => place.replaceChildren()); place.replaceChildren(form); form.querySelector("input").focus(); };
+  const grid = el("section", { className: "gridwrap" }, el("p", { textContent: t.loading }));
+  const detail = el("section", {});
+  app.replaceChildren(
+    header(title, shift(-1), today, shift(1), add),
+    flashNote(), place, grid, detail, button(t.links, "", () => showLinks()));
+  let events;
+  let missing = "";
+  try {
+    ({ events, missing } = await fetchEvents(start, end));
+  } catch (error) {
+    if (mine === turn) grid.replaceChildren(failure(error));
+    return;
+  }
+  if (mine !== turn) return;
+  const weekday = new Intl.DateTimeFormat(lang, { weekday: "short" });
+  const names = el("div", { className: "grid names" },
+    ...Array.from({ length: 7 }, (_, i) => el("span", { className: "wn", textContent: weekday.format(plusDays(start, i)) })));
+  const table = el("div", { className: "grid" });
+  const todayIso = iso(new Date());
+  for (let i = 0; i < cells; i += 1) {
+    const day = plusDays(start, i);
+    const key = iso(day);
+    const cell = el("div", {
+      className: `day${day.getMonth() !== cursor.getMonth() ? " dim" : ""}${key === todayIso ? " today" : ""}${key === selected ? " picked" : ""}`,
+      role: "button", tabIndex: 0,
+    }, el("span", { className: "num", textContent: String(day.getDate()) }));
+    const rows = events.filter((event) => event.dtstart_local && onDay(event, key));
+    rows.sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.dtstart_local.localeCompare(b.dtstart_local));
+    for (const row of rows.slice(0, 4)) {
+      cell.append(el("span", { className: "chip" },
+        row.all_day ? null : el("time", { textContent: row.dtstart_local.slice(0, 10) === key ? row.dtstart_local.slice(11, 16) : "…" }),
+        row.summary || "–"));
+    }
+    if (rows.length > 4) cell.append(el("span", { className: "chip more-chip", textContent: `+${rows.length - 4}` }));
+    const pick = () => {
+      selected = key;
+      grid.querySelectorAll(".day.picked").forEach((node) => node.classList.remove("picked"));
+      cell.classList.add("picked");
+      dayDetail(key, events, detail);
+    };
+    cell.onclick = pick;
+    cell.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); } };
+    table.append(cell);
+  }
+  grid.replaceChildren(names, table);
+  if (missing) grid.prepend(missingNote(missing));
+  if (selected && selected >= iso(start) && selected < iso(end)) {
+    dayDetail(selected, events, detail);
+  } else {
+    detail.replaceChildren();
+    if (!events.length) detail.append(el("p", { textContent: t.emptyMonth }));
+  }
+}
+
+/** A quiet reload, so changes from agents and phones just appear. Open forms
+ *  and half-typed input stay untouched. */
+function refresh() {
+  if (document.hidden) return;
+  if (document.querySelector("form")) return;
+  const active = document.activeElement;
+  if (active && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+  reopen = new Set([...document.querySelectorAll("details[data-href][open]")].map((row) => row.dataset.href));
+  void render().finally(() => { reopen = new Set(); });
+}
+
+function armLiveRefresh() {
+  setInterval(refresh, 15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  try {
+    const source = new EventSource("/v1/events");
+    source.onmessage = () => refresh();
+    source.onerror = () => { source.close(); };
+  } catch { /* The window has no network of its own. Polling still covers it. */ }
 }
 
 async function start() {
@@ -330,7 +591,8 @@ async function start() {
   try {
     state = await tool("connected");
     calendars = [];
-    await showWeek();
+    await render();
+    armLiveRefresh();
   } catch (error) {
     app.replaceChildren(failure(error));
   }

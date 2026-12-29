@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added Month View toggle (Week/Month), live auto-refresh (15s poll + visibilitychange + fail-soft SSE), and single-`.ics` file import to the Klanker calendar plugin UI.
 - A calendar of its own, there without any account. Shown together with a connected one, and still there when that one does not answer.
 - The own calendar for other programs: a CalDAV account with its own password, and a link to look only (`agents_calendar.outside`). Both are off by default.
 - Repeated events: `repeat` on add, and `list` returns one entry per date, also for `.ics` feeds and servers that do not expand them.
